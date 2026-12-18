@@ -1,0 +1,1501 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>এশিয়া, ইউরোপ ও আফ্রিকার মানচিত্র — Interactive Map</title>
+
+  <!-- Google Font: Hind Siliguri for crisp Bengali typography -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- D3.js v7 & TopoJSON Client v3 -->
+  <script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+  <script src="https://cdn.jsdelivr.net/npm/topojson-client@3"></script>
+
+  <style>
+    :root {
+      --ocean-top: #dcebfb;
+      --ocean-bottom: #e8f4fc;
+      --land-default: #f8fafc;
+      --land-hover: #e2e8f0;
+      --land-border: #94a3b8;
+      --land-neighbor: #e5e7eb;
+      --land-neighbor-border: #d1d5db;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      width: 100%;
+      overflow: hidden;
+      font-family: 'Hind Siliguri', 'Noto Sans Bengali', system-ui, -apple-system, sans-serif;
+      background: linear-gradient(180deg, var(--ocean-top) 0%, var(--ocean-bottom) 100%);
+      color: #0f172a;
+    }
+
+    /* Glassmorphic Top Toolbar */
+    .toolbar-glass {
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-bottom: 1px solid rgba(148, 163, 184, 0.35);
+      box-shadow: 0 4px 20px rgba(15, 23, 42, 0.06);
+    }
+
+    /* Floating Glass Cards */
+    .floating-glass {
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      box-shadow: 0 10px 28px rgba(15, 23, 42, 0.12);
+    }
+
+    /* Map Container */
+    #map-container {
+      position: relative;
+      width: 100%;
+      flex: 1;
+      overflow: hidden;
+      touch-action: none;
+    }
+
+    #map-svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+      cursor: grab;
+      user-select: none;
+    }
+
+    #map-svg:active {
+      cursor: grabbing;
+    }
+
+    /* Neighboring / non-target countries */
+    .neighbor-country {
+      fill: var(--land-neighbor);
+      fill-opacity: 0.65;
+      stroke: var(--land-neighbor-border);
+      stroke-width: 0.5px;
+      pointer-events: none;
+      vector-effect: non-scaling-stroke;
+    }
+
+    /* Active Asian, European & African countries */
+    .map-country {
+      fill: var(--land-default);
+      stroke: var(--land-border);
+      stroke-width: 0.85px;
+      stroke-linejoin: round;
+      stroke-linecap: round;
+      vector-effect: non-scaling-stroke;
+      cursor: pointer;
+      transition: fill 0.22s ease, fill-opacity 0.2s ease, stroke 0.2s ease, stroke-width 0.2s ease;
+    }
+
+    .map-country:hover:not(.out-of-scope) {
+      fill: var(--land-hover);
+      stroke: #475569;
+      stroke-width: 1.3px;
+    }
+
+    .map-country.selected {
+      stroke: #0f172a;
+      stroke-width: 1.7px;
+      filter: drop-shadow(0 2px 5px rgba(15, 23, 42, 0.2));
+    }
+
+    .map-country.out-of-scope {
+      fill: var(--land-neighbor);
+      fill-opacity: 0.55;
+      stroke: var(--land-neighbor-border);
+      stroke-width: 0.55px;
+      pointer-events: none;
+      filter: none;
+    }
+
+    /* Tiny country clickable dot markers */
+    .tiny-marker {
+      fill: #ffffff;
+      stroke: #475569;
+      stroke-width: 1.25px;
+      vector-effect: non-scaling-stroke;
+      cursor: pointer;
+      transition: fill 0.22s ease, opacity 0.2s ease, stroke 0.2s ease;
+    }
+
+    .tiny-marker:hover {
+      stroke: #0f172a;
+      stroke-width: 1.9px;
+    }
+
+    .tiny-marker.selected {
+      stroke: #0f172a;
+      stroke-width: 2.1px;
+    }
+
+    .tiny-marker.out-of-scope {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    /* Country Labels */
+    .country-label {
+      font-family: 'Hind Siliguri', 'Noto Sans Bengali', sans-serif;
+      font-weight: 600;
+      fill: #1e293b;
+      text-anchor: middle;
+      dominant-baseline: central;
+      pointer-events: none;
+      paint-order: stroke;
+      stroke: rgba(255, 255, 255, 0.94);
+      stroke-width: 3px;
+      stroke-linejoin: round;
+      transition: opacity 0.16s ease, fill 0.16s ease;
+    }
+
+    .country-label.selected-label {
+      font-weight: 700;
+      fill: #0f172a;
+      stroke: rgba(255, 255, 255, 0.98);
+      stroke-width: 3.5px;
+    }
+
+    /* Graticule subtle grid lines */
+    .graticule {
+      fill: none;
+      stroke: rgba(100, 116, 139, 0.14);
+      stroke-width: 0.6px;
+      vector-effect: non-scaling-stroke;
+      pointer-events: none;
+    }
+
+    /* Color Swatch */
+    .swatch-btn {
+      width: 22px;
+      height: 22px;
+      border-radius: 9999px;
+      border: 2px solid rgba(255, 255, 255, 0.95);
+      box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.18);
+      cursor: pointer;
+      transition: transform 0.15s ease, box-shadow 0.15s ease;
+      flex-shrink: 0;
+    }
+
+    .swatch-btn:hover {
+      transform: scale(1.12);
+    }
+
+    .swatch-btn.active {
+      transform: scale(1.18);
+      box-shadow: 0 0 0 2px #0f172a;
+    }
+
+    /* Custom native color input */
+    .color-input-wrapper {
+      position: relative;
+      width: 24px;
+      height: 24px;
+      border-radius: 9999px;
+      overflow: hidden;
+      border: 1px solid rgba(15, 23, 42, 0.22);
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.6);
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .color-input-wrapper input[type="color"] {
+      position: absolute;
+      inset: -6px;
+      width: 38px;
+      height: 38px;
+      border: none;
+      padding: 0;
+      cursor: pointer;
+      background: transparent;
+    }
+
+    /* Custom Scrollbar for dropdown */
+    .custom-scroll::-webkit-scrollbar {
+      width: 6px;
+    }
+    .custom-scroll::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .custom-scroll::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 9999px;
+    }
+    .custom-scroll::-webkit-scrollbar-thumb:hover {
+      background: #94a3b8;
+    }
+
+    /* Hover Tooltip */
+    #tooltip {
+      position: fixed;
+      pointer-events: none;
+      z-index: 60;
+      opacity: 0;
+      transform: translate(-50%, -118%);
+      transition: opacity 0.12s ease;
+    }
+    #tooltip.visible {
+      opacity: 1;
+    }
+
+    /* Loading Spinner */
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+    .spinner {
+      animation: spin 0.9s linear infinite;
+    }
+  </style>
+</head>
+<body class="flex flex-col h-screen w-screen overflow-hidden">
+
+  <!-- Top Control Bar -->
+  <header id="top-header" class="toolbar-glass z-40 w-full px-3 py-2.5 sm:px-5 sm:py-3">
+    <div class="max-w-[1720px] mx-auto flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2.5">
+
+      <!-- Title Block -->
+      <div class="flex items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500 via-teal-500 to-sky-600 flex items-center justify-center text-white shadow-sm shrink-0">
+            <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7" />
+            </svg>
+          </div>
+          <div class="min-w-0">
+            <h1 class="text-base sm:text-lg font-bold text-slate-900 leading-tight truncate">এশিয়া, ইউরোপ ও আফ্রিকার মানচিত্র</h1>
+            <p class="text-[11px] sm:text-xs text-slate-500 leading-tight truncate">যেকোনো দেশ নির্বাচন করে রং করুন</p>
+          </div>
+        </div>
+
+        <!-- Mobile Quick Clear Button -->
+        <button id="btn-clear-mobile" type="button" class="xl:hidden px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 transition shrink-0">
+          রিসেট
+        </button>
+      </div>
+
+      <!-- Controls Row -->
+      <div class="flex flex-wrap items-center gap-2 sm:gap-2.5">
+
+        <!-- Continent Filter Toggle -->
+        <div class="flex items-center bg-slate-100 border border-slate-200/80 rounded-xl p-0.5 text-xs font-semibold">
+          <button data-scope="all" type="button" class="scope-btn px-2.5 py-1.5 rounded-lg bg-white text-slate-900 shadow-sm transition">সব</button>
+          <button data-scope="asia" type="button" class="scope-btn px-2.5 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition">এশিয়া</button>
+          <button data-scope="europe" type="button" class="scope-btn px-2.5 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition">ইউরোপ</button>
+          <button data-scope="africa" type="button" class="scope-btn px-2.5 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition">আফ্রিকা</button>
+        </div>
+
+        <!-- Searchable Country Dropdown / Combobox -->
+        <div class="relative w-full sm:w-56" id="country-combobox">
+          <div class="relative flex items-center">
+            <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35m0 0A7.5 7.5 0 1010.5 18a7.5 7.5 0 006.15-3.35z" />
+            </svg>
+            <input
+              id="country-search"
+              type="text"
+              autocomplete="off"
+              placeholder="দেশ খুঁজুন..."
+              class="w-full pl-9 pr-8 py-1.5 text-sm bg-white border border-slate-300 rounded-xl shadow-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/40 focus:border-emerald-500 transition placeholder:text-slate-400"
+            />
+            <button id="dropdown-toggle" type="button" aria-label="Toggle country list" class="absolute right-2 p-1 text-slate-400 hover:text-slate-700">
+              <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
+              </svg>
+            </button>
+          </div>
+
+          <!-- Dropdown Menu -->
+          <ul id="country-dropdown-list" class="hidden absolute left-0 right-0 mt-1.5 max-h-64 overflow-y-auto custom-scroll bg-white border border-slate-200 rounded-xl shadow-xl z-50 py-1 text-sm"></ul>
+        </div>
+
+        <!-- Color Picker Swatches -->
+        <div class="flex items-center gap-1.5 bg-slate-50 border border-slate-200/80 rounded-xl px-2.5 py-1.5">
+          <span class="text-xs font-semibold text-slate-600 mr-0.5">রং:</span>
+          <div id="color-swatches" class="flex items-center gap-1.5"></div>
+          <div class="color-input-wrapper ml-0.5" title="নিজের পছন্দের রং নির্বাচন করুন">
+            <input id="custom-color-input" type="color" value="#10b981" aria-label="Custom color picker" />
+          </div>
+        </div>
+
+        <!-- Language / Labels Toggle -->
+        <div class="flex items-center bg-slate-100 border border-slate-200/80 rounded-xl p-0.5 text-xs font-medium">
+          <button data-lang="bn" type="button" class="lang-btn px-2.5 py-1.5 rounded-lg bg-white text-slate-900 shadow-sm transition">বাংলা</button>
+          <button data-lang="en" type="button" class="lang-btn px-2.5 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition">EN</button>
+          <button data-lang="none" type="button" class="lang-btn px-2.5 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition">লুকান</button>
+        </div>
+
+        <!-- Multi-select Toggle -->
+        <label class="flex items-center gap-1.5 cursor-pointer select-none text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200/80 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 transition">
+          <input id="multi-select-toggle" type="checkbox" class="w-3.5 h-3.5 rounded text-emerald-600 focus:ring-emerald-500 border-slate-300" />
+          <span>একাধিক দেশ</span>
+        </label>
+
+        <!-- Clear Selection Button (Desktop) -->
+        <button id="btn-clear" type="button" class="hidden xl:inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-rose-50 text-slate-700 hover:text-rose-600 border border-slate-200/80 hover:border-rose-200 transition">
+          <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+          মুছে ফেলুন
+        </button>
+
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Map Canvas Area -->
+  <main id="map-container">
+    <svg id="map-svg" aria-label="Interactive Map of Asia, Europe, and Africa"></svg>
+
+    <!-- Loading Overlay -->
+    <div id="loading-overlay" class="absolute inset-0 z-30 flex flex-col items-center justify-center bg-sky-50/90 backdrop-blur-sm">
+      <div class="w-10 h-10 rounded-full border-4 border-emerald-200 border-t-emerald-600 spinner mb-3"></div>
+      <p class="text-base font-semibold text-slate-800">মানচিত্র লোড হচ্ছে...</p>
+      <p class="text-xs text-slate-500 mt-1">অনুগ্রহ করে কিছুক্ষণ অপেক্ষা করুন</p>
+    </div>
+
+    <!-- Error Overlay (Hidden by default) -->
+    <div id="error-overlay" class="hidden absolute inset-0 z-30 flex flex-col items-center justify-center bg-slate-50/95 p-6 text-center">
+      <div class="w-12 h-12 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center mb-3">
+        <svg xmlns="http://www.w3.org/2000/svg" class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01M5.07 19h13.86c1.54 0 2.5-1.67 1.73-3L13.73 4c-.77-1.33-2.69-1.33-3.46 0L3.34 16c-.77 1.33.19 3 1.73 3z" />
+        </svg>
+      </div>
+      <h2 class="text-lg font-bold text-slate-900">মানচিত্র লোড করা যায়নি</h2>
+      <p id="error-message" class="text-sm text-slate-600 mt-1 max-w-md">ইন্টারনেট সংযোগ বা CDN সার্ভারের সমস্যার কারণে মানচিত্রের ডেটা আনা যায়নি।</p>
+      <button type="button" onclick="location.reload()" class="mt-4 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold shadow-sm transition">
+        আবার চেষ্টা করুন
+      </button>
+    </div>
+
+    <!-- Floating Info Card (Bottom-Left) -->
+    <aside id="info-card" class="hidden floating-glass fixed bottom-4 left-4 z-30 w-[calc(100vw-6rem)] max-w-xs rounded-2xl p-4 transition-all duration-200">
+      <div class="flex items-start justify-between gap-2">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <span id="info-color-dot" class="w-4 h-4 rounded-full border border-white shadow-sm shrink-0"></span>
+          <div class="min-w-0">
+            <h2 id="info-name-bn" class="text-lg font-bold text-slate-900 leading-tight truncate"></h2>
+            <p id="info-name-en" class="text-xs font-medium text-slate-500 leading-tight truncate"></p>
+          </div>
+        </div>
+        <button id="info-close" type="button" aria-label="Close info card" class="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition">
+          <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="mt-2.5">
+        <span id="info-continent" class="inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/70"></span>
+      </div>
+
+      <div class="mt-2.5 pt-2.5 border-t border-slate-200/80 grid grid-cols-2 gap-2 text-xs">
+        <div class="bg-slate-50 rounded-xl p-2">
+          <span class="block text-slate-400 font-medium">রাজধানী</span>
+          <span id="info-capital" class="font-semibold text-slate-800 mt-0.5 block"></span>
+        </div>
+        <div class="bg-slate-50 rounded-xl p-2">
+          <span class="block text-slate-400 font-medium">উপ-অঞ্চল</span>
+          <span id="info-region" class="font-semibold text-slate-800 mt-0.5 block"></span>
+        </div>
+      </div>
+
+      <div class="mt-3 flex items-center gap-2">
+        <button id="info-zoom-btn" type="button" class="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition">
+          <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M11 8v6m-3-3h6" />
+          </svg>
+          জুম করুন
+        </button>
+        <button id="info-deselect-btn" type="button" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition">
+          বাদ দিন
+        </button>
+      </div>
+    </aside>
+
+    <!-- Floating Zoom Controls (Bottom-Right) -->
+    <div class="fixed bottom-4 right-4 z-30 flex flex-col gap-1.5">
+      <div class="floating-glass rounded-2xl p-1 flex flex-col gap-1">
+        <button id="zoom-in" type="button" title="বড় করুন" aria-label="Zoom in" class="w-9 h-9 rounded-xl flex items-center justify-center text-slate-700 hover:bg-slate-100 active:bg-slate-200 transition">
+          <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 6v12m6-6H6" />
+          </svg>
+        </button>
+        <div class="h-px bg-slate-200/80 mx-1.5"></div>
+        <button id="zoom-out" type="button" title="ছোট করুন" aria-label="Zoom out" class="w-9 h-9 rounded-xl flex items-center justify-center text-slate-700 hover:bg-slate-100 active:bg-slate-200 transition">
+          <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M18 12H6" />
+          </svg>
+        </button>
+      </div>
+
+      <button id="zoom-reset" type="button" title="রিসেট ভিউ" aria-label="Reset view" class="floating-glass rounded-2xl px-2.5 py-2 text-[11px] font-semibold text-slate-700 hover:bg-white active:bg-slate-100 transition flex items-center justify-center gap-1">
+        <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+        </svg>
+        রিসেট ভিউ
+      </button>
+    </div>
+
+    <!-- Hover Tooltip -->
+    <div id="tooltip" class="floating-glass rounded-xl px-3 py-1.5 text-center shadow-lg">
+      <div id="tooltip-bn" class="text-sm font-bold text-slate-900 leading-tight"></div>
+      <div id="tooltip-sub" class="text-[11px] text-slate-500 leading-tight"></div>
+    </div>
+  </main>
+
+  <script>
+    /**
+     * Asian countries & key territories mapped by ISO 3166-1 numeric code.
+     * Transcontinental countries list multiple values in `continents`.
+     */
+    const ASIA_COUNTRIES = {
+      // South Asia (দক্ষিণ এশিয়া)
+      '004': { bn: 'আফগানিস্তান', en: 'Afghanistan', capital: 'কাবুল', region: 'দক্ষিণ এশিয়া', continents: ['asia'], priority: 1 },
+      '050': { bn: 'বাংলাদেশ', en: 'Bangladesh', capital: 'ঢাকা', region: 'দক্ষিণ এশিয়া', continents: ['asia'], priority: 1, labelCoords: [90.35, 23.75] },
+      '064': { bn: 'ভুটান', en: 'Bhutan', capital: 'থিম্পু', region: 'দক্ষিণ এশিয়া', continents: ['asia'], priority: 2 },
+      '356': { bn: 'ভারত', en: 'India', capital: 'নয়াদিল্লি', region: 'দক্ষিণ এশিয়া', continents: ['asia'], priority: 1, labelCoords: [78.96, 22.5] },
+      '462': { bn: 'মালদ্বীপ', en: 'Maldives', capital: 'মালে', region: 'দক্ষিণ এশিয়া', continents: ['asia'], priority: 2, tiny: true, markerCoords: [73.22, 3.2] },
+      '524': { bn: 'নেপাল', en: 'Nepal', capital: 'কাঠমান্ডু', region: 'দক্ষিণ এশিয়া', continents: ['asia'], priority: 1, labelCoords: [84.1, 28.4] },
+      '586': { bn: 'পাকিস্তান', en: 'Pakistan', capital: 'ইসলামাবাদ', region: 'দক্ষিণ এশিয়া', continents: ['asia'], priority: 1 },
+      '144': { bn: 'শ্রীলঙ্কা', en: 'Sri Lanka', capital: 'শ্রী জয়াবর্ধেনেপুরা কোট্টে', region: 'দক্ষিণ এশিয়া', continents: ['asia'], priority: 1, labelCoords: [80.7, 7.8] },
+
+      // East Asia (পূর্ব এশিয়া)
+      '156': { bn: 'চীন', en: 'China', capital: 'বেইজিং', region: 'পূর্ব এশিয়া', continents: ['asia'], priority: 1, labelCoords: [104.0, 35.8] },
+      '392': { bn: 'জাপান', en: 'Japan', capital: 'টোকিও', region: 'পূর্ব এশিয়া', continents: ['asia'], priority: 1, labelCoords: [138.2, 36.2] },
+      '496': { bn: 'মঙ্গোলিয়া', en: 'Mongolia', capital: 'উলানবাটর', region: 'পূর্ব এশিয়া', continents: ['asia'], priority: 1 },
+      '408': { bn: 'উত্তর কোরিয়া', en: 'North Korea', capital: 'পিয়ংইয়ং', region: 'পূর্ব এশিয়া', continents: ['asia'], priority: 2 },
+      '410': { bn: 'দক্ষিণ কোরিয়া', en: 'South Korea', capital: 'সিউল', region: 'পূর্ব এশিয়া', continents: ['asia'], priority: 1 },
+      '158': { bn: 'তাইওয়ান', en: 'Taiwan', capital: 'তাইপে', region: 'পূর্ব এশিয়া', continents: ['asia'], priority: 2 },
+
+      // Southeast Asia (দক্ষিণ-পূর্ব এশিয়া)
+      '096': { bn: 'ব্রুনেই', en: 'Brunei', capital: 'বন্দর সেরি বেগাওয়ান', region: 'দক্ষিণ-পূর্ব এশিয়া', continents: ['asia'], priority: 3, tiny: true, markerCoords: [114.72, 4.53] },
+      '116': { bn: 'কম্বোডিয়া', en: 'Cambodia', capital: 'নম পেন', region: 'দক্ষিণ-পূর্ব এশিয়া', continents: ['asia'], priority: 2 },
+      '360': { bn: 'ইন্দোনেশিয়া', en: 'Indonesia', capital: 'জাকার্তা', region: 'দক্ষিণ-পূর্ব এশিয়া', continents: ['asia'], priority: 1, labelCoords: [114.0, -1.5] },
+      '418': { bn: 'লাওস', en: 'Laos', capital: 'ভিয়েনতিয়েন', region: 'দক্ষিণ-পূর্ব এশিয়া', continents: ['asia'], priority: 2 },
+      '458': { bn: 'মালয়েশিয়া', en: 'Malaysia', capital: 'কুয়ালালামপুর', region: 'দক্ষিণ-পূর্ব এশিয়া', continents: ['asia'], priority: 1, labelCoords: [102.2, 4.0] },
+      '104': { bn: 'মিয়ানমার', en: 'Myanmar', capital: 'নেপিদো', region: 'দক্ষিণ-পূর্ব এশিয়া', continents: ['asia'], priority: 1, labelCoords: [96.2, 21.2] },
+      '608': { bn: 'ফিলিপাইন', en: 'Philippines', capital: 'ম্যানিলা', region: 'দক্ষিণ-পূর্ব এশিয়া', continents: ['asia'], priority: 1, labelCoords: [122.0, 12.8] },
+      '702': { bn: 'সিঙ্গাপুর', en: 'Singapore', capital: 'সিঙ্গাপুর', region: 'দক্ষিণ-পূর্ব এশিয়া', continents: ['asia'], priority: 3, tiny: true, markerCoords: [103.82, 1.35] },
+      '764': { bn: 'থাইল্যান্ড', en: 'Thailand', capital: 'ব্যাংকক', region: 'দক্ষিণ-পূর্ব এশিয়া', continents: ['asia'], priority: 1, labelCoords: [101.0, 15.2] },
+      '626': { bn: 'পূর্ব তিমুর', en: 'Timor-Leste', capital: 'দিলি', region: 'দক্ষিণ-পূর্ব এশিয়া', continents: ['asia'], priority: 3, tiny: true, markerCoords: [125.73, -8.87] },
+      '704': { bn: 'ভিয়েতনাম', en: 'Vietnam', capital: 'হ্যানয়', region: 'দক্ষিণ-পূর্ব এশিয়া', continents: ['asia'], priority: 1, labelCoords: [106.5, 16.0] },
+
+      // Central Asia (মধ্য এশিয়া)
+      '398': { bn: 'কাজাখস্তান', en: 'Kazakhstan', capital: 'আস্তানা', region: 'মধ্য এশিয়া', continents: ['asia', 'europe'], priority: 1 },
+      '417': { bn: 'কিরগিজস্তান', en: 'Kyrgyzstan', capital: 'বিশকেক', region: 'মধ্য এশিয়া', continents: ['asia'], priority: 2 },
+      '762': { bn: 'তাজিকিস্তান', en: 'Tajikistan', capital: 'দুশানবে', region: 'মধ্য এশিয়া', continents: ['asia'], priority: 2 },
+      '795': { bn: 'তুর্কমেনিস্তান', en: 'Turkmenistan', capital: 'আশখাবাদ', region: 'মধ্য এশিয়া', continents: ['asia'], priority: 1 },
+      '860': { bn: 'উজবেকিস্তান', en: 'Uzbekistan', capital: 'তাশখন্দ', region: 'মধ্য এশিয়া', continents: ['asia'], priority: 1 },
+
+      // West Asia / Middle East (পশ্চিম এশিয়া)
+      '051': { bn: 'আর্মেনিয়া', en: 'Armenia', capital: 'ইয়েরেভান', region: 'পশ্চিম এশিয়া', continents: ['asia', 'europe'], priority: 3 },
+      '031': { bn: 'আজারবাইজান', en: 'Azerbaijan', capital: 'বাকু', region: 'পশ্চিম এশিয়া', continents: ['asia', 'europe'], priority: 2 },
+      '048': { bn: 'বাহরাইন', en: 'Bahrain', capital: 'মানামা', region: 'পশ্চিম এশিয়া', continents: ['asia'], priority: 3, tiny: true, markerCoords: [50.55, 26.06] },
+      '196': { bn: 'সাইপ্রাস', en: 'Cyprus', capital: 'নিকোসিয়া', region: 'পশ্চিম এশিয়া', continents: ['asia', 'europe'], priority: 3, tiny: true, markerCoords: [33.42, 35.12] },
+      '268': { bn: 'জর্জিয়া', en: 'Georgia', capital: 'তিবিলিসি', region: 'পশ্চিম এশিয়া', continents: ['asia', 'europe'], priority: 2 },
+      '364': { bn: 'ইরান', en: 'Iran', capital: 'তেহরান', region: 'পশ্চিম এশিয়া', continents: ['asia'], priority: 1 },
+      '368': { bn: 'ইরাক', en: 'Iraq', capital: 'বাগদাদ', region: 'পশ্চিম এশিয়া', continents: ['asia'], priority: 1 },
+      '376': { bn: 'ইসরায়েল', en: 'Israel', capital: 'জেরুজালেম', region: 'পশ্চিম এশিয়া', continents: ['asia'], priority: 3 },
+      '400': { bn: 'জর্ডান', en: 'Jordan', capital: 'আম্মান', region: 'পশ্চিম এশিয়া', continents: ['asia'], priority: 2 },
+      '414': { bn: 'কুয়েত', en: 'Kuwait', capital: 'কুয়েত সিটি', region: 'পশ্চিম এশিয়া', continents: ['asia'], priority: 3, tiny: true, markerCoords: [47.48, 29.31] },
+      '422': { bn: 'লেবানন', en: 'Lebanon', capital: 'বৈরুত', region: 'পশ্চিম এশিয়া', continents: ['asia'], priority: 3, tiny: true, markerCoords: [35.86, 33.85] },
+      '512': { bn: 'ওমান', en: 'Oman', capital: 'মাস্কাট', region: 'পশ্চিম এশিয়া', continents: ['asia'], priority: 1 },
+      '275': { bn: 'ফিলিস্তিন', en: 'Palestine', capital: 'রামাল্লা / পূর্ব জেরুজালেম', region: 'পশ্চিম এশিয়া', continents: ['asia'], priority: 3, tiny: true, markerCoords: [35.23, 31.95] },
+      '634': { bn: 'কাতার', en: 'Qatar', capital: 'দোহা', region: 'পশ্চিম এশিয়া', continents: ['asia'], priority: 3, tiny: true, markerCoords: [51.18, 25.35] },
+      '682': { bn: 'সৌদি আরব', en: 'Saudi Arabia', capital: 'রিয়াদ', region: 'পশ্চিম এশিয়া', continents: ['asia'], priority: 1 },
+      '760': { bn: 'সিরিয়া', en: 'Syria', capital: 'দামেস্ক', region: 'পশ্চিম এশিয়া', continents: ['asia'], priority: 2 },
+      '792': { bn: 'তুরস্ক', en: 'Turkey', capital: 'আঙ্কারা', region: 'পশ্চিম এশিয়া', continents: ['asia', 'europe'], priority: 1, labelCoords: [35.2, 39.0] },
+      '784': { bn: 'সংযুক্ত আরব আমিরাত', en: 'United Arab Emirates', capital: 'আবুধাবি', region: 'পশ্চিম এশিয়া', continents: ['asia'], priority: 2, labelCoords: [54.2, 24.0] },
+      '887': { bn: 'ইয়েমেন', en: 'Yemen', capital: 'সানা', region: 'পশ্চিম এশিয়া', continents: ['asia'], priority: 1 },
+
+      // North Asia / Eurasia (উত্তর এশিয়া ও পূর্ব ইউরোপ)
+      '643': {
+        bn: 'রাশিয়া',
+        en: 'Russia',
+        capital: 'মস্কো',
+        region: 'উত্তর এশিয়া ও পূর্ব ইউরোপ',
+        continents: ['asia', 'europe'],
+        priority: 1,
+        labelCoords: [96.0, 61.5],
+        zoomBox: [[30, 46], [140, 72]]
+      }
+    };
+
+    /**
+     * European countries & territories mapped by ISO 3166-1 numeric code (plus 'XKX' for Kosovo).
+     */
+    const EUROPE_COUNTRIES = {
+      // Western Europe (পশ্চিম ইউরোপ)
+      '040': { bn: 'অস্ট্রিয়া', en: 'Austria', capital: 'ভিয়েনা', region: 'পশ্চিম ইউরোপ', continents: ['europe'], priority: 2 },
+      '056': { bn: 'বেলজিয়াম', en: 'Belgium', capital: 'ব্রাসেলস', region: 'পশ্চিম ইউরোপ', continents: ['europe'], priority: 3 },
+      '250': {
+        bn: 'ফ্রান্স',
+        en: 'France',
+        capital: 'প্যারিস',
+        region: 'পশ্চিম ইউরোপ',
+        continents: ['europe'],
+        priority: 1,
+        labelCoords: [2.4, 46.6],
+        zoomBox: [[-5.2, 41.3], [9.6, 51.1]]
+      },
+      '276': { bn: 'জার্মানি', en: 'Germany', capital: 'বার্লিন', region: 'পশ্চিম ইউরোপ', continents: ['europe'], priority: 1, labelCoords: [10.4, 51.1] },
+      '438': { bn: 'লিশটেনস্টাইন', en: 'Liechtenstein', capital: 'ফাডুৎস', region: 'পশ্চিম ইউরোপ', continents: ['europe'], priority: 3, tiny: true, markerCoords: [9.55, 47.16] },
+      '442': { bn: 'লুক্সেমবার্গ', en: 'Luxembourg', capital: 'লুক্সেমবার্গ সিটি', region: 'পশ্চিম ইউরোপ', continents: ['europe'], priority: 3, tiny: true, markerCoords: [6.13, 49.81] },
+      '492': { bn: 'মোনাকো', en: 'Monaco', capital: 'মোনাকো', region: 'পশ্চিম ইউরোপ', continents: ['europe'], priority: 3, tiny: true, markerCoords: [7.42, 43.73] },
+      '528': { bn: 'নেদারল্যান্ডস', en: 'Netherlands', capital: 'আমস্টারডাম', region: 'পশ্চিম ইউরোপ', continents: ['europe'], priority: 2, labelCoords: [5.3, 52.2] },
+      '756': { bn: 'সুইজারল্যান্ড', en: 'Switzerland', capital: 'বার্ন', region: 'পশ্চিম ইউরোপ', continents: ['europe'], priority: 2 },
+
+      // Northern Europe (উত্তর ইউরোপ)
+      '208': { bn: 'ডেনমার্ক', en: 'Denmark', capital: 'কোপেনহেগেন', region: 'উত্তর ইউরোপ', continents: ['europe'], priority: 2, labelCoords: [9.5, 56.2] },
+      '233': { bn: 'এস্তোনিয়া', en: 'Estonia', capital: 'তাল্লিন', region: 'উত্তর ইউরোপ', continents: ['europe'], priority: 2 },
+      '246': { bn: 'ফিনল্যান্ড', en: 'Finland', capital: 'হেলসিঙ্কি', region: 'উত্তর ইউরোপ', continents: ['europe'], priority: 1, labelCoords: [25.8, 63.6] },
+      '352': { bn: 'আইসল্যান্ড', en: 'Iceland', capital: 'রেইকিয়াভিক', region: 'উত্তর ইউরোপ', continents: ['europe'], priority: 1, labelCoords: [-18.9, 64.9] },
+      '372': { bn: 'আয়ারল্যান্ড', en: 'Ireland', capital: 'ডাবলিন', region: 'উত্তর ইউরোপ', continents: ['europe'], priority: 2 },
+      '428': { bn: 'লাটভিয়া', en: 'Latvia', capital: 'রিগা', region: 'উত্তর ইউরোপ', continents: ['europe'], priority: 2 },
+      '440': { bn: 'লিথুয়ানিয়া', en: 'Lithuania', capital: 'ভিলনিয়াস', region: 'উত্তর ইউরোপ', continents: ['europe'], priority: 2 },
+      '578': {
+        bn: 'নরওয়ে',
+        en: 'Norway',
+        capital: 'অসলো',
+        region: 'উত্তর ইউরোপ',
+        continents: ['europe'],
+        priority: 1,
+        labelCoords: [10.0, 62.5],
+        zoomBox: [[4.5, 57.8], [31.2, 71.2]]
+      },
+      '752': { bn: 'সুইডেন', en: 'Sweden', capital: 'স্টকহোম', region: 'উত্তর ইউরোপ', continents: ['europe'], priority: 1, labelCoords: [16.5, 62.5] },
+      '826': { bn: 'যুক্তরাজ্য', en: 'United Kingdom', capital: 'লন্ডন', region: 'উত্তর ইউরোপ', continents: ['europe'], priority: 1, labelCoords: [-2.2, 54.0] },
+
+      // Southern Europe (দক্ষিণ ইউরোপ)
+      '008': { bn: 'আলবেনিয়া', en: 'Albania', capital: 'তিরানা', region: 'দক্ষিণ ইউরোপ', continents: ['europe'], priority: 3 },
+      '020': { bn: 'অ্যান্ডোরা', en: 'Andorra', capital: 'অ্যান্ডোরা লা ভেলা', region: 'দক্ষিণ ইউরোপ', continents: ['europe'], priority: 3, tiny: true, markerCoords: [1.52, 42.51] },
+      '070': { bn: 'বসনিয়া ও হার্জেগোভিনা', en: 'Bosnia and Herzegovina', capital: 'সারায়েভো', region: 'দক্ষিণ ইউরোপ', continents: ['europe'], priority: 3 },
+      '191': { bn: 'ক্রোয়েশিয়া', en: 'Croatia', capital: 'জাগরেব', region: 'দক্ষিণ ইউরোপ', continents: ['europe'], priority: 2 },
+      '300': { bn: 'গ্রিস', en: 'Greece', capital: 'অ্যাথেন্স', region: 'দক্ষিণ ইউরোপ', continents: ['europe'], priority: 2, labelCoords: [22.0, 39.2] },
+      '380': { bn: 'ইতালি', en: 'Italy', capital: 'রোম', region: 'দক্ষিণ ইউরোপ', continents: ['europe'], priority: 1, labelCoords: [12.6, 42.8] },
+      'XKX': { bn: 'কসোভো', en: 'Kosovo', capital: 'প্রিস্টিনা', region: 'দক্ষিণ ইউরোপ', continents: ['europe'], priority: 3, labelCoords: [20.9, 42.6] },
+      '470': { bn: 'মাল্টা', en: 'Malta', capital: 'ভালেত্তা', region: 'দক্ষিণ ইউরোপ', continents: ['europe'], priority: 3, tiny: true, markerCoords: [14.37, 35.94] },
+      '499': { bn: 'মন্টিনিগ্রো', en: 'Montenegro', capital: 'পডগোরিকা', region: 'দক্ষিণ ইউরোপ', continents: ['europe'], priority: 3 },
+      '807': { bn: 'উত্তর মেসিডোনিয়া', en: 'North Macedonia', capital: 'স্কোপিয়ে', region: 'দক্ষিণ ইউরোপ', continents: ['europe'], priority: 3 },
+      '620': { bn: 'পর্তুগাল', en: 'Portugal', capital: 'লিসবন', region: 'দক্ষিণ ইউরোপ', continents: ['europe'], priority: 2, labelCoords: [-8.2, 39.6] },
+      '674': { bn: 'সান মারিনো', en: 'San Marino', capital: 'সান মারিনো', region: 'দক্ষিণ ইউরোপ', continents: ['europe'], priority: 3, tiny: true, markerCoords: [12.45, 43.94] },
+      '688': { bn: 'সার্বিয়া', en: 'Serbia', capital: 'বেলগ্রেড', region: 'দক্ষিণ ইউরোপ', continents: ['europe'], priority: 2 },
+      '705': { bn: 'স্লোভেনিয়া', en: 'Slovenia', capital: 'লিউবলিয়ানা', region: 'দক্ষিণ ইউরোপ', continents: ['europe'], priority: 3 },
+      '724': { bn: 'স্পেন', en: 'Spain', capital: 'মাদ্রিদ', region: 'দক্ষিণ ইউরোপ', continents: ['europe'], priority: 1, labelCoords: [-3.7, 40.3] },
+      '336': { bn: 'ভ্যাটিকান সিটি', en: 'Vatican City', capital: 'ভ্যাটিকান সিটি', region: 'দক্ষিণ ইউরোপ', continents: ['europe'], priority: 3, tiny: true, markerCoords: [12.45, 41.9] },
+
+      // Eastern Europe (পূর্ব ইউরোপ)
+      '112': { bn: 'বেলারুশ', en: 'Belarus', capital: 'মিনস্ক', region: 'পূর্ব ইউরোপ', continents: ['europe'], priority: 2 },
+      '100': { bn: 'বুলগেরিয়া', en: 'Bulgaria', capital: 'সোফিয়া', region: 'পূর্ব ইউরোপ', continents: ['europe'], priority: 2 },
+      '203': { bn: 'চেক প্রজাতন্ত্র', en: 'Czechia', capital: 'প্রাগ', region: 'পূর্ব ইউরোপ', continents: ['europe'], priority: 2 },
+      '348': { bn: 'হাঙ্গেরি', en: 'Hungary', capital: 'বুদাপেস্ট', region: 'পূর্ব ইউরোপ', continents: ['europe'], priority: 2 },
+      '498': { bn: 'মলদোভা', en: 'Moldova', capital: 'কিশিনাউ', region: 'পূর্ব ইউরোপ', continents: ['europe'], priority: 3 },
+      '616': { bn: 'পোল্যান্ড', en: 'Poland', capital: 'ওয়ারশ', region: 'পূর্ব ইউরোপ', continents: ['europe'], priority: 1 },
+      '642': { bn: 'রোমানিয়া', en: 'Romania', capital: 'বুখারেস্ট', region: 'পূর্ব ইউরোপ', continents: ['europe'], priority: 2 },
+      '703': { bn: 'স্লোভাকিয়া', en: 'Slovakia', capital: 'ব্রাতিস্লাভা', region: 'পূর্ব ইউরোপ', continents: ['europe'], priority: 3 },
+      '804': { bn: 'ইউক্রেন', en: 'Ukraine', capital: 'কিয়েভ', region: 'পূর্ব ইউরোপ', continents: ['europe'], priority: 1, labelCoords: [31.5, 49.0] }
+    };
+
+    /**
+     * African countries (54 sovereign states) & territories mapped by ISO 3166-1 numeric code (plus 'SOL' for Somaliland).
+     */
+    const AFRICA_COUNTRIES = {
+      // North Africa (উত্তর আফ্রিকা)
+      '012': { bn: 'আলজেরিয়া', en: 'Algeria', capital: 'আলজিয়ার্স', region: 'উত্তর আফ্রিকা', continents: ['africa'], priority: 1, labelCoords: [2.5, 28.0] },
+      '818': { bn: 'মিশর', en: 'Egypt', capital: 'কায়রো', region: 'উত্তর আফ্রিকা', continents: ['africa', 'asia'], priority: 1, labelCoords: [29.8, 26.8] },
+      '434': { bn: 'লিবিয়া', en: 'Libya', capital: 'ত্রিপোলি', region: 'উত্তর আফ্রিকা', continents: ['africa'], priority: 1, labelCoords: [17.2, 27.0] },
+      '504': { bn: 'মরক্কো', en: 'Morocco', capital: 'রাবাত', region: 'উত্তর আফ্রিকা', continents: ['africa'], priority: 1, labelCoords: [-6.5, 32.0] },
+      '729': { bn: 'সুদান', en: 'Sudan', capital: 'খার্তুম', region: 'উত্তর আফ্রিকা', continents: ['africa'], priority: 1, labelCoords: [30.0, 15.8] },
+      '788': { bn: 'তিউনিসিয়া', en: 'Tunisia', capital: 'তিউনিস', region: 'উত্তর আফ্রিকা', continents: ['africa'], priority: 2, labelCoords: [9.5, 34.0] },
+      '732': { bn: 'পশ্চিম সাহারা', en: 'Western Sahara', capital: 'লাউন', region: 'উত্তর আফ্রিকা', continents: ['africa'], priority: 2, labelCoords: [-13.0, 24.5] },
+
+      // West Africa (পশ্চিম আফ্রিকা)
+      '204': { bn: 'বেনিন', en: 'Benin', capital: 'পোর্তো-নোভো', region: 'পশ্চিম আফ্রিকা', continents: ['africa'], priority: 3, labelCoords: [2.3, 9.5] },
+      '854': { bn: 'বুর্কিনা ফাসো', en: 'Burkina Faso', capital: 'ওয়াগাদুগু', region: 'পশ্চিম আফ্রিকা', continents: ['africa'], priority: 2 },
+      '132': { bn: 'কেপ ভার্দে', en: 'Cabo Verde', capital: 'প্রাইয়া', region: 'পশ্চিম আফ্রিকা', continents: ['africa'], priority: 3, tiny: true, markerCoords: [-23.6, 15.1] },
+      '384': { bn: 'আইভরি কোস্ট', en: "Côte d'Ivoire", capital: 'ইয়ামুসুক্রো', region: 'পশ্চিম আফ্রিকা', continents: ['africa'], priority: 2, labelCoords: [-5.5, 7.5] },
+      '270': { bn: 'গাম্বিয়া', en: 'Gambia', capital: 'বানজুল', region: 'পশ্চিম আফ্রিকা', continents: ['africa'], priority: 3, tiny: true, markerCoords: [-15.4, 13.45] },
+      '288': { bn: 'ঘানা', en: 'Ghana', capital: 'আক্রা', region: 'পশ্চিম আফ্রিকা', continents: ['africa'], priority: 2, labelCoords: [-1.2, 7.9] },
+      '324': { bn: 'গিনি', en: 'Guinea', capital: 'কোনাক্রি', region: 'পশ্চিম আফ্রিকা', continents: ['africa'], priority: 2, labelCoords: [-10.8, 10.5] },
+      '624': { bn: 'গিনি-বিসাউ', en: 'Guinea-Bissau', capital: 'বিসাউ', region: 'পশ্চিম আফ্রিকা', continents: ['africa'], priority: 3 },
+      '430': { bn: 'লাইবেরিয়া', en: 'Liberia', capital: 'মনরোভিয়া', region: 'পশ্চিম আফ্রিকা', continents: ['africa'], priority: 3 },
+      '466': { bn: 'মালি', en: 'Mali', capital: 'বামাকো', region: 'পশ্চিম আফ্রিকা', continents: ['africa'], priority: 1, labelCoords: [-3.5, 17.5] },
+      '478': { bn: 'মৌরিতানিয়া', en: 'Mauritania', capital: 'নুয়াকশট', region: 'পশ্চিম আফ্রিকা', continents: ['africa'], priority: 1, labelCoords: [-10.5, 20.3] },
+      '562': { bn: 'নাইজার', en: 'Niger', capital: 'নিয়ামে', region: 'পশ্চিম আফ্রিকা', continents: ['africa'], priority: 1, labelCoords: [9.0, 17.5] },
+      '566': { bn: 'নাইজেরিয়া', en: 'Nigeria', capital: 'আবুজা', region: 'পশ্চিম আফ্রিকা', continents: ['africa'], priority: 1, labelCoords: [8.0, 9.2] },
+      '686': { bn: 'সেনেগাল', en: 'Senegal', capital: 'ডাকার', region: 'পশ্চিম আফ্রিকা', continents: ['africa'], priority: 2, labelCoords: [-14.5, 14.5] },
+      '694': { bn: 'সিয়েরা লিওন', en: 'Sierra Leone', capital: 'ফ্রিটাউন', region: 'পশ্চিম আফ্রিকা', continents: ['africa'], priority: 3 },
+      '768': { bn: 'টোগো', en: 'Togo', capital: 'লোমে', region: 'পশ্চিম আফ্রিকা', continents: ['africa'], priority: 3, labelCoords: [0.8, 8.5] },
+
+      // Central Africa (মধ্য আফ্রিকা)
+      '024': { bn: 'অ্যাঙ্গোলা', en: 'Angola', capital: 'লুয়ান্ডা', region: 'মধ্য আফ্রিকা', continents: ['africa'], priority: 1, labelCoords: [17.5, -12.3] },
+      '120': { bn: 'ক্যামেরুন', en: 'Cameroon', capital: 'ইয়াউন্ডে', region: 'মধ্য আফ্রিকা', continents: ['africa'], priority: 2, labelCoords: [12.5, 5.8] },
+      '140': { bn: 'মধ্য আফ্রিকান প্রজাতন্ত্র', en: 'Central African Republic', capital: 'বাঙ্গুই', region: 'মধ্য আফ্রিকা', continents: ['africa'], priority: 2, labelCoords: [20.8, 6.6] },
+      '148': { bn: 'চাদ', en: 'Chad', capital: 'এনজামেনা', region: 'মধ্য আফ্রিকা', continents: ['africa'], priority: 1, labelCoords: [18.8, 15.4] },
+      '178': { bn: 'কঙ্গো প্রজাতন্ত্র', en: 'Republic of the Congo', capital: 'ব্রাজাভিল', region: 'মধ্য আফ্রিকা', continents: ['africa'], priority: 2, labelCoords: [15.5, -0.8] },
+      '180': { bn: 'গণতান্ত্রিক কঙ্গো প্রজাতন্ত্র', en: 'DR Congo', capital: 'কিনশাসা', region: 'মধ্য আফ্রিকা', continents: ['africa'], priority: 1, labelCoords: [23.5, -2.5] },
+      '226': { bn: 'নিরক্ষীয় গিনি', en: 'Equatorial Guinea', capital: 'মালাবো', region: 'মধ্য আফ্রিকা', continents: ['africa'], priority: 3, labelCoords: [10.3, 1.6] },
+      '266': { bn: 'গ্যাবন', en: 'Gabon', capital: 'লিব্রেভিল', region: 'মধ্য আফ্রিকা', continents: ['africa'], priority: 2 },
+      '678': { bn: 'সাও তোমে ও প্রিন্সিপে', en: 'São Tomé and Príncipe', capital: 'সাও তোমে', region: 'মধ্য আফ্রিকা', continents: ['africa'], priority: 3, tiny: true, markerCoords: [6.61, 0.19] },
+
+      // East Africa (পূর্ব আফ্রিকা)
+      '108': { bn: 'বুরুন্ডি', en: 'Burundi', capital: 'গিতেগা', region: 'পূর্ব আফ্রিকা', continents: ['africa'], priority: 3 },
+      '174': { bn: 'কমোরোস', en: 'Comoros', capital: 'মোরোনি', region: 'পূর্ব আফ্রিকা', continents: ['africa'], priority: 3, tiny: true, markerCoords: [43.33, -11.65] },
+      '262': { bn: 'জিবুতি', en: 'Djibouti', capital: 'জিবুতি', region: 'পূর্ব আফ্রিকা', continents: ['africa'], priority: 3, tiny: true, markerCoords: [42.59, 11.83] },
+      '232': { bn: 'ইরিত্রিয়া', en: 'Eritrea', capital: 'আসমারা', region: 'পূর্ব আফ্রিকা', continents: ['africa'], priority: 2 },
+      '231': { bn: 'ইথিওপিয়া', en: 'Ethiopia', capital: 'আদ্দিস আবাবা', region: 'পূর্ব আফ্রিকা', continents: ['africa'], priority: 1, labelCoords: [39.5, 8.8] },
+      '404': { bn: 'কেনিয়া', en: 'Kenya', capital: 'নাইরোবি', region: 'পূর্ব আফ্রিকা', continents: ['africa'], priority: 1, labelCoords: [37.8, 0.5] },
+      '450': { bn: 'মাদাগাস্কার', en: 'Madagascar', capital: 'আনতানানারিভো', region: 'পূর্ব আফ্রিকা', continents: ['africa'], priority: 1, labelCoords: [46.8, -19.0] },
+      '454': { bn: 'মালাউই', en: 'Malawi', capital: 'লিলংওয়ে', region: 'পূর্ব আফ্রিকা', continents: ['africa'], priority: 2, labelCoords: [34.0, -13.3] },
+      '480': { bn: 'মরিশাস', en: 'Mauritius', capital: 'পোর্ট লুইস', region: 'পূর্ব আফ্রিকা', continents: ['africa'], priority: 3, tiny: true, markerCoords: [57.55, -20.35] },
+      '508': { bn: 'মোজাম্বিক', en: 'Mozambique', capital: 'মাপুতো', region: 'পূর্ব আফ্রিকা', continents: ['africa'], priority: 1, labelCoords: [35.5, -18.5] },
+      '646': { bn: 'রুয়ান্ডা', en: 'Rwanda', capital: 'কিগালি', region: 'পূর্ব আফ্রিকা', continents: ['africa'], priority: 3 },
+      '690': { bn: 'সেশেলস', en: 'Seychelles', capital: 'ভিক্টোরিয়া', region: 'পূর্ব আফ্রিকা', continents: ['africa'], priority: 3, tiny: true, markerCoords: [55.49, -4.68] },
+      '706': { bn: 'সোমালিয়া', en: 'Somalia', capital: 'মোগাদিশু', region: 'পূর্ব আফ্রিকা', continents: ['africa'], priority: 1, labelCoords: [46.0, 5.5] },
+      'SOL': { bn: 'সোমালিল্যান্ড', en: 'Somaliland', capital: 'হারগেইসা', region: 'পূর্ব আফ্রিকা', continents: ['africa'], priority: 3, labelCoords: [46.2, 9.5] },
+      '728': { bn: 'দক্ষিণ সুদান', en: 'South Sudan', capital: 'জুবা', region: 'পূর্ব আফ্রিকা', continents: ['africa'], priority: 2, labelCoords: [30.2, 7.0] },
+      '834': { bn: 'তানজানিয়া', en: 'Tanzania', capital: 'দোদোমা', region: 'পূর্ব আফ্রিকা', continents: ['africa'], priority: 1, labelCoords: [34.8, -6.5] },
+      '800': { bn: 'উগান্ডা', en: 'Uganda', capital: 'কাম্পালা', region: 'পূর্ব আফ্রিকা', continents: ['africa'], priority: 2 },
+      '894': { bn: 'জাম্বিয়া', en: 'Zambia', capital: 'লুসাকা', region: 'পূর্ব আফ্রিকা', continents: ['africa'], priority: 1, labelCoords: [27.8, -13.5] },
+      '716': { bn: 'জিম্বাবুয়ে', en: 'Zimbabwe', capital: 'হারারে', region: 'পূর্ব আফ্রিকা', continents: ['africa'], priority: 2, labelCoords: [29.8, -19.0] },
+
+      // Southern Africa (দক্ষিণ আফ্রিকা)
+      '072': { bn: 'বতসোয়ানা', en: 'Botswana', capital: 'গ্যাবরোন', region: 'দক্ষিণ আফ্রিকা', continents: ['africa'], priority: 1, labelCoords: [24.2, -22.2] },
+      '748': { bn: 'এসওয়াতিনি', en: 'Eswatini', capital: 'মাবাবানে', region: 'দক্ষিণ আফ্রিকা', continents: ['africa'], priority: 3, tiny: true, markerCoords: [31.46, -26.52] },
+      '426': { bn: 'লেসোথো', en: 'Lesotho', capital: 'মাসেরু', region: 'দক্ষিণ আফ্রিকা', continents: ['africa'], priority: 3 },
+      '516': { bn: 'নামিবিয়া', en: 'Namibia', capital: 'উইন্ডহুক', region: 'দক্ষিণ আফ্রিকা', continents: ['africa'], priority: 1, labelCoords: [17.2, -22.2] },
+      '710': { bn: 'দক্ষিণ আফ্রিকা', en: 'South Africa', capital: 'প্রিটোরিয়া / কেপটাউন / ব্লুমফন্টেইন', region: 'দক্ষিণ আফ্রিকা', continents: ['africa'], priority: 1, labelCoords: [24.5, -29.0] }
+    };
+
+    const COUNTRIES = { ...ASIA_COUNTRIES, ...EUROPE_COUNTRIES, ...AFRICA_COUNTRIES };
+
+    // Geographic bounding boxes for scope views [ [minLon, minLat], [maxLon, maxLat] ]
+    const VIEW_BOUNDS = {
+      all: [[-26, -36], [150, 71]],
+      asia: [[26, -11], [150, 70]],
+      europe: [[-25, 34], [43, 71]],
+      africa: [[-26, -36], [60, 38]]
+    };
+
+    const PRESET_COLORS = [
+      { name: 'পান্না সবুজ', hex: '#10b981' },
+      { name: 'সাগর নীল', hex: '#0ea5e9' },
+      { name: 'কোরাল লাল', hex: '#ef4444' },
+      { name: 'সোনালি হলুদ', hex: '#f59e0b' },
+      { name: 'বেগুনি', hex: '#8b5cf6' },
+      { name: 'টিল', hex: '#14b8a6' },
+      { name: 'গোলাপি', hex: '#ec4899' },
+      { name: 'গাঢ় নীল', hex: '#4f46e5' }
+    ];
+
+    const WORLD_ATLAS_URLS = [
+      'https://cdn.jsdelivr.net/npm/world-atlas@2/countries-50m.json',
+      'https://unpkg.com/world-atlas@2/countries-50m.json',
+      'https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json'
+    ];
+
+    // App State
+    const state = {
+      selectedColor: PRESET_COLORS[0].hex,
+      selectedCountries: new Map(), // id -> color hex
+      activeId: null,
+      multiSelect: false,
+      labelMode: 'bn',              // 'bn' | 'en' | 'none'
+      scope: 'all',                 // 'all' | 'asia' | 'europe' | 'africa'
+      currentZoom: 1,
+      featuresById: new Map()
+    };
+
+    // DOM Elements
+    const svg = d3.select('#map-svg');
+    const mapContainer = document.getElementById('map-container');
+    const loadingOverlay = document.getElementById('loading-overlay');
+    const errorOverlay = document.getElementById('error-overlay');
+    const errorMessage = document.getElementById('error-message');
+    const tooltip = document.getElementById('tooltip');
+    const tooltipBn = document.getElementById('tooltip-bn');
+    const tooltipSub = document.getElementById('tooltip-sub');
+
+    const countrySearch = document.getElementById('country-search');
+    const dropdownToggle = document.getElementById('dropdown-toggle');
+    const dropdownList = document.getElementById('country-dropdown-list');
+    const colorSwatchesEl = document.getElementById('color-swatches');
+    const customColorInput = document.getElementById('custom-color-input');
+    const multiSelectToggle = document.getElementById('multi-select-toggle');
+    const btnClear = document.getElementById('btn-clear');
+    const btnClearMobile = document.getElementById('btn-clear-mobile');
+
+    const infoCard = document.getElementById('info-card');
+    const infoColorDot = document.getElementById('info-color-dot');
+    const infoNameBn = document.getElementById('info-name-bn');
+    const infoNameEn = document.getElementById('info-name-en');
+    const infoContinent = document.getElementById('info-continent');
+    const infoCapital = document.getElementById('info-capital');
+    const infoRegion = document.getElementById('info-region');
+    const infoClose = document.getElementById('info-close');
+    const infoZoomBtn = document.getElementById('info-zoom-btn');
+    const infoDeselectBtn = document.getElementById('info-deselect-btn');
+
+    // D3 Layers & Projection
+    const gRoot = svg.append('g').attr('id', 'map-root');
+    const gGraticule = gRoot.append('g').attr('id', 'layer-graticule');
+    const gNeighbors = gRoot.append('g').attr('id', 'layer-neighbors');
+    const gCountries = gRoot.append('g').attr('id', 'layer-countries');
+    const gMarkers = gRoot.append('g').attr('id', 'layer-markers');
+    const gLabels = gRoot.append('g').attr('id', 'layer-labels');
+
+    let projection = d3.geoMercator();
+    let pathGenerator = d3.geoPath().projection(projection);
+    let zoomBehavior;
+    let currentTransform = d3.zoomIdentity;
+    let cachedWidth = 0;
+    let cachedHeight = 0;
+    let allFeatures = [];
+
+    // Sort all countries alphabetically in Bengali
+    const sortedCountries = Object.entries(COUNTRIES)
+      .map(([id, info]) => ({ id, ...info }))
+      .sort((a, b) => a.bn.localeCompare(b.bn, 'bn'));
+
+    function isInScope(id) {
+      const info = COUNTRIES[id];
+      if (!info) return false;
+      if (state.scope === 'all') return true;
+      return info.continents.includes(state.scope);
+    }
+
+    function getContinentLabel(continents) {
+      const names = {
+        asia: 'এশিয়া',
+        europe: 'ইউরোপ',
+        africa: 'আফ্রিকা'
+      };
+      return continents.map((c) => names[c] || c).join(' ও ');
+    }
+
+    function getFeatureId(feature) {
+      if (feature.id !== undefined && feature.id !== null) {
+        return String(feature.id).padStart(3, '0');
+      }
+      const name = feature.properties && feature.properties.name;
+      if (name === 'Kosovo') return 'XKX';
+      if (name === 'Somaliland') return 'SOL';
+      return null;
+    }
+
+    /**
+     * Initialize preset color swatches and custom color input
+     */
+    function initColorPicker() {
+      colorSwatchesEl.innerHTML = '';
+      PRESET_COLORS.forEach((c) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'swatch-btn' + (c.hex === state.selectedColor ? ' active' : '');
+        btn.style.backgroundColor = c.hex;
+        btn.title = c.name;
+        btn.setAttribute('aria-label', c.name);
+        btn.addEventListener('click', () => setActiveColor(c.hex));
+        colorSwatchesEl.appendChild(btn);
+      });
+
+      customColorInput.value = state.selectedColor;
+      customColorInput.addEventListener('input', (e) => {
+        setActiveColor(e.target.value, true);
+      });
+    }
+
+    function setActiveColor(hex, fromCustom = false) {
+      state.selectedColor = hex;
+      if (!fromCustom) {
+        customColorInput.value = hex;
+      }
+
+      Array.from(colorSwatchesEl.children).forEach((btn, idx) => {
+        btn.classList.toggle('active', PRESET_COLORS[idx].hex.toLowerCase() === hex.toLowerCase());
+      });
+
+      if (state.activeId && state.selectedCountries.has(state.activeId)) {
+        state.selectedCountries.set(state.activeId, hex);
+        updateMapStyles();
+        updateInfoCard();
+      }
+    }
+
+    /**
+     * Populate and filter the searchable country dropdown
+     */
+    function getFilteredCountries(filterText = '') {
+      const q = filterText.trim().toLowerCase();
+      return sortedCountries.filter((c) => {
+        if (!isInScope(c.id)) return false;
+        if (!q) return true;
+        return (
+          c.bn.toLowerCase().includes(q) ||
+          c.en.toLowerCase().includes(q) ||
+          c.capital.toLowerCase().includes(q) ||
+          c.region.toLowerCase().includes(q)
+        );
+      });
+    }
+
+    function renderDropdown(filterText = '') {
+      const filtered = getFilteredCountries(filterText);
+
+      dropdownList.innerHTML = '';
+      if (filtered.length === 0) {
+        const li = document.createElement('li');
+        li.className = 'px-3 py-2.5 text-slate-400 text-center text-xs';
+        li.textContent = 'কোনো দেশ পাওয়া যায়নি';
+        dropdownList.appendChild(li);
+        return;
+      }
+
+      filtered.forEach((c) => {
+        const isSelected = state.selectedCountries.has(c.id);
+        const li = document.createElement('li');
+        li.className = `px-3 py-2 cursor-pointer flex items-center justify-between gap-2 hover:bg-emerald-50 transition ${isSelected ? 'bg-emerald-50/70 font-semibold text-emerald-800' : 'text-slate-700'}`;
+        li.innerHTML = `
+          <div class="min-w-0">
+            <span class="block leading-tight truncate">${c.bn}</span>
+            <span class="text-[11px] text-slate-400 font-normal">${c.en} • ${getContinentLabel(c.continents)}</span>
+          </div>
+          ${isSelected ? `<span class="w-3 h-3 rounded-full shrink-0 border border-white shadow-sm" style="background:${state.selectedCountries.get(c.id)}"></span>` : ''}
+        `;
+        li.addEventListener('click', () => {
+          selectCountry(c.id, true);
+          dropdownList.classList.add('hidden');
+        });
+        dropdownList.appendChild(li);
+      });
+    }
+
+    /**
+     * Select or toggle a country by ID
+     */
+    function selectCountry(id, fromDropdown = false) {
+      if (!COUNTRIES[id]) return;
+
+      if (state.multiSelect) {
+        if (state.selectedCountries.has(id)) {
+          const existingColor = state.selectedCountries.get(id).toLowerCase();
+          if (!fromDropdown && existingColor === state.selectedColor.toLowerCase()) {
+            state.selectedCountries.delete(id);
+            if (state.activeId === id) {
+              const keys = Array.from(state.selectedCountries.keys());
+              state.activeId = keys.length > 0 ? keys[keys.length - 1] : null;
+            }
+          } else {
+            state.selectedCountries.set(id, state.selectedColor);
+            state.activeId = id;
+          }
+        } else {
+          state.selectedCountries.set(id, state.selectedColor);
+          state.activeId = id;
+        }
+      } else {
+        if (!fromDropdown && state.activeId === id && state.selectedCountries.has(id)) {
+          state.selectedCountries.clear();
+          state.activeId = null;
+        } else {
+          state.selectedCountries.clear();
+          state.selectedCountries.set(id, state.selectedColor);
+          state.activeId = id;
+        }
+      }
+
+      if (fromDropdown) {
+        countrySearch.value = COUNTRIES[id].bn;
+        zoomToCountry(id);
+      } else if (state.activeId) {
+        countrySearch.value = '';
+      }
+
+      updateMapStyles();
+      updateInfoCard();
+      updateLabels();
+      renderDropdown(fromDropdown ? '' : countrySearch.value);
+    }
+
+    function clearAllSelections() {
+      state.selectedCountries.clear();
+      state.activeId = null;
+      countrySearch.value = '';
+      updateMapStyles();
+      updateInfoCard();
+      updateLabels();
+      renderDropdown('');
+    }
+
+    /**
+     * Compute bounding box transform helper for geographic lon/lat bounds
+     */
+    function getTransformForGeoBounds(bounds, paddingFraction = 0.08) {
+      const [[minLon, minLat], [maxLon, maxLat]] = bounds;
+      const p1 = projection([minLon, maxLat]);
+      const p2 = projection([maxLon, minLat]);
+      const dx = Math.abs(p2[0] - p1[0]);
+      const dy = Math.abs(p2[1] - p1[1]);
+      if (!dx || !dy) return d3.zoomIdentity;
+
+      const x = (p1[0] + p2[0]) / 2;
+      const y = (p1[1] + p2[1]) / 2;
+      const pad = 1 - paddingFraction * 2;
+      const scale = Math.max(0.85, Math.min(14, Math.min((cachedWidth * pad) / dx, (cachedHeight * pad) / dy)));
+      return d3.zoomIdentity
+        .translate(cachedWidth / 2, cachedHeight / 2)
+        .scale(scale)
+        .translate(-x, -y);
+    }
+
+    /**
+     * Fit projection to combined Asia + Europe + Africa bounds at base transform (k = 1)
+     */
+    function fitBaseProjection() {
+      cachedWidth = mapContainer.clientWidth || window.innerWidth;
+      cachedHeight = mapContainer.clientHeight || window.innerHeight - 80;
+
+      const fitGeo = {
+        type: 'MultiPoint',
+        coordinates: VIEW_BOUNDS.all
+      };
+      projection = d3.geoMercator().fitExtent(
+        [[28, 28], [cachedWidth - 28, cachedHeight - 28]],
+        fitGeo
+      );
+      pathGenerator = d3.geoPath().projection(projection);
+    }
+
+    function zoomToScope(scope, animated = true) {
+      state.scope = scope;
+
+      document.querySelectorAll('.scope-btn').forEach((btn) => {
+        const active = btn.dataset.scope === scope;
+        btn.classList.toggle('bg-white', active);
+        btn.classList.toggle('text-slate-900', active);
+        btn.classList.toggle('shadow-sm', active);
+        btn.classList.toggle('text-slate-600', !active);
+      });
+
+      const targetTransform = scope === 'all'
+        ? d3.zoomIdentity
+        : getTransformForGeoBounds(VIEW_BOUNDS[scope], 0.06);
+
+      if (animated) {
+        svg.transition().duration(650).ease(d3.easeCubicInOut).call(zoomBehavior.transform, targetTransform);
+      } else {
+        svg.call(zoomBehavior.transform, targetTransform);
+      }
+
+      if (state.activeId && !isInScope(state.activeId)) {
+        infoCard.classList.add('hidden');
+      } else {
+        updateInfoCard();
+      }
+
+      updateMapStyles();
+      updateLabels();
+      renderDropdown(countrySearch.value);
+    }
+
+    /**
+     * Smooth zoom to a specific country
+     */
+    function zoomToCountry(id) {
+      const info = COUNTRIES[id];
+      if (!info) return;
+
+      let targetTransform;
+
+      if (info.zoomBox) {
+        targetTransform = getTransformForGeoBounds(info.zoomBox, 0.14);
+      } else if (info.tiny && info.markerCoords) {
+        const [px, py] = projection(info.markerCoords);
+        const targetScale = 6.5;
+        targetTransform = d3.zoomIdentity
+          .translate(cachedWidth / 2, cachedHeight / 2)
+          .scale(targetScale)
+          .translate(-px, -py);
+      } else {
+        const feature = state.featuresById.get(id);
+        if (!feature) return;
+        const [[x0, y0], [x1, y1]] = pathGenerator.bounds(feature);
+        const dx = Math.max(12, x1 - x0);
+        const dy = Math.max(12, y1 - y0);
+        const cx = (x0 + x1) / 2;
+        const cy = (y0 + y1) / 2;
+        const scale = Math.max(1.6, Math.min(8, 0.62 / Math.max(dx / cachedWidth, dy / cachedHeight)));
+        targetTransform = d3.zoomIdentity
+          .translate(cachedWidth / 2, cachedHeight / 2)
+          .scale(scale)
+          .translate(-cx, -cy);
+      }
+
+      svg.transition().duration(650).ease(d3.easeCubicInOut).call(zoomBehavior.transform, targetTransform);
+    }
+
+    /**
+     * Update country polygon & tiny marker colors and scope state
+     */
+    function updateMapStyles() {
+      gCountries.selectAll('.map-country')
+        .classed('out-of-scope', (d) => !isInScope(d.countryId))
+        .classed('selected', (d) => isInScope(d.countryId) && state.selectedCountries.has(d.countryId))
+        .style('fill', (d) => {
+          if (!isInScope(d.countryId)) return null;
+          return state.selectedCountries.get(d.countryId) || null;
+        });
+
+      gMarkers.selectAll('.tiny-marker')
+        .classed('out-of-scope', (d) => !isInScope(d.id))
+        .classed('selected', (d) => isInScope(d.id) && state.selectedCountries.has(d.id))
+        .style('fill', (d) => {
+          if (!isInScope(d.id)) return null;
+          return state.selectedCountries.get(d.id) || null;
+        });
+    }
+
+    /**
+     * Update floating info card for the active country
+     */
+    function updateInfoCard() {
+      if (!state.activeId || !state.selectedCountries.has(state.activeId) || !isInScope(state.activeId)) {
+        infoCard.classList.add('hidden');
+        return;
+      }
+
+      const info = COUNTRIES[state.activeId];
+      const color = state.selectedCountries.get(state.activeId);
+
+      infoColorDot.style.backgroundColor = color;
+      infoNameBn.textContent = info.bn;
+      infoNameEn.textContent = info.en;
+      infoContinent.textContent = getContinentLabel(info.continents);
+      infoCapital.textContent = info.capital;
+      infoRegion.textContent = info.region;
+
+      infoCard.classList.remove('hidden');
+    }
+
+    /**
+     * Compute label anchor in projected base coordinates
+     */
+    function getLabelPosition(id) {
+      const info = COUNTRIES[id];
+      if (!info) return null;
+      if (info.labelCoords) return projection(info.labelCoords);
+      if (info.markerCoords) return projection(info.markerCoords);
+      const feature = state.featuresById.get(id);
+      if (!feature) return null;
+      const centroid = pathGenerator.centroid(feature);
+      if (Number.isNaN(centroid[0]) || Number.isNaN(centroid[1])) return null;
+      return centroid;
+    }
+
+    /**
+     * Update label text, font size, zoom threshold, and prevent overlaps
+     */
+    function updateLabels() {
+      const k = state.currentZoom;
+
+      gMarkers.selectAll('.tiny-marker')
+        .attr('r', Math.max(2.8, 4.4 / Math.pow(k, 0.58)));
+
+      const labels = gLabels.selectAll('.country-label');
+      if (state.labelMode === 'none') {
+        labels.style('opacity', 0);
+        return;
+      }
+
+      const placedBoxes = [];
+
+      const sortedNodes = labels.nodes().sort((a, b) => {
+        const da = d3.select(a).datum();
+        const db = d3.select(b).datum();
+        const sa = state.selectedCountries.has(da.id) ? 1 : 0;
+        const sb = state.selectedCountries.has(db.id) ? 1 : 0;
+        if (sa !== sb) return sb - sa;
+        return da.info.priority - db.info.priority;
+      });
+
+      const visibleSet = new Set();
+
+      for (const node of sortedNodes) {
+        const d = d3.select(node).datum();
+        const inScope = isInScope(d.id);
+        const isSelected = state.selectedCountries.has(d.id);
+
+        if (!inScope) continue;
+
+        const minZoomForPriority =
+          state.scope === 'europe'
+            ? (d.info.priority === 1 ? 0.5 : d.info.priority === 2 ? 1.5 : 3.2)
+            : state.scope === 'africa'
+              ? (d.info.priority === 1 ? 0.5 : d.info.priority === 2 ? 1.7 : 3.2)
+              : state.scope === 'asia'
+                ? (d.info.priority === 1 ? 0.5 : d.info.priority === 2 ? 1.5 : 2.6)
+                : (d.info.priority === 1 ? 0.5 : d.info.priority === 2 ? 1.9 : 3.2);
+
+        if (!isSelected && k < minZoomForPriority) continue;
+
+        const labelText = state.labelMode === 'bn' ? d.info.bn : d.info.en;
+        const baseFont = d.info.priority === 1 ? 11.5 : d.info.priority === 2 ? 10 : 9;
+        const screenFont = isSelected ? Math.min(14, baseFont + 1.5) : baseFont;
+        const svgFont = screenFont / k;
+
+        const pos = getLabelPosition(d.id);
+        if (!pos) continue;
+
+        const sx = pos[0] * k + currentTransform.x;
+        const sy = pos[1] * k + currentTransform.y;
+
+        if (sx < -40 || sx > cachedWidth + 40 || sy < -30 || sy > cachedHeight + 30) {
+          continue;
+        }
+
+        const estW = Math.max(24, labelText.length * (state.labelMode === 'bn' ? screenFont * 0.56 : screenFont * 0.6)) + 8;
+        const estH = screenFont + 5;
+        const box = { x0: sx - estW / 2, x1: sx + estW / 2, y0: sy - estH / 2, y1: sy + estH / 2 };
+
+        const overlaps = placedBoxes.some((b) => !(box.x1 < b.x0 || box.x0 > b.x1 || box.y1 < b.y0 || box.y0 > b.y1));
+        if (!isSelected && overlaps) continue;
+
+        placedBoxes.push(box);
+        visibleSet.add(d.id);
+
+        d3.select(node)
+          .text(labelText)
+          .attr('x', pos[0])
+          .attr('y', pos[1])
+          .style('font-size', `${svgFont}px`)
+          .style('stroke-width', `${3.0 / k}px`)
+          .classed('selected-label', isSelected)
+          .style('opacity', 1);
+      }
+
+      labels.filter((d) => !visibleSet.has(d.id))
+        .style('opacity', 0);
+    }
+
+    /**
+     * Tooltip handlers
+     */
+    function showTooltip(event, id) {
+      if (!isInScope(id)) return;
+      const info = COUNTRIES[id];
+      if (!info) return;
+
+      tooltipBn.textContent = info.bn;
+      tooltipSub.textContent = `${info.en} • রাজধানী: ${info.capital}`;
+      tooltip.classList.add('visible');
+      moveTooltip(event);
+    }
+
+    function moveTooltip(event) {
+      const margin = 12;
+      const rect = tooltip.getBoundingClientRect();
+      let x = event.clientX;
+      let y = event.clientY;
+
+      const halfW = (rect.width || 120) / 2;
+      x = Math.max(halfW + margin, Math.min(window.innerWidth - halfW - margin, x));
+      y = Math.max((rect.height || 48) + margin + 16, y);
+
+      tooltip.style.left = `${x}px`;
+      tooltip.style.top = `${y}px`;
+    }
+
+    function hideTooltip() {
+      tooltip.classList.remove('visible');
+    }
+
+    /**
+     * Render all map layers from loaded GeoJSON features
+     */
+    function renderMapLayers() {
+      gGraticule.selectAll('*').remove();
+      gNeighbors.selectAll('*').remove();
+      gCountries.selectAll('*').remove();
+      gMarkers.selectAll('*').remove();
+      gLabels.selectAll('*').remove();
+
+      // Graticule grid
+      gGraticule.append('path')
+        .datum(d3.geoGraticule().step([15, 15])())
+        .attr('class', 'graticule')
+        .attr('d', pathGenerator);
+
+      const neighborFeatures = [];
+      const activeFeatures = [];
+      state.featuresById.clear();
+
+      for (const f of allFeatures) {
+        const id = getFeatureId(f);
+        if (id && COUNTRIES[id]) {
+          f.countryId = id;
+          state.featuresById.set(id, f);
+          activeFeatures.push(f);
+        } else {
+          neighborFeatures.push(f);
+        }
+      }
+
+      // Neighboring background countries
+      gNeighbors.selectAll('path')
+        .data(neighborFeatures)
+        .join('path')
+        .attr('class', 'neighbor-country')
+        .attr('d', pathGenerator);
+
+      // Interactive Asian, European & African countries
+      gCountries.selectAll('path')
+        .data(activeFeatures, (d) => d.countryId)
+        .join('path')
+        .attr('class', 'map-country')
+        .attr('d', pathGenerator)
+        .attr('data-id', (d) => d.countryId)
+        .on('mouseenter', (event, d) => showTooltip(event, d.countryId))
+        .on('mousemove', moveTooltip)
+        .on('mouseleave', hideTooltip)
+        .on('click', (event, d) => {
+          event.stopPropagation();
+          hideTooltip();
+          selectCountry(d.countryId, false);
+        });
+
+      // Tiny country clickable dot markers (Asia, Europe & Africa)
+      const tinyEntries = Object.entries(COUNTRIES)
+        .filter(([, info]) => info.tiny && info.markerCoords)
+        .map(([id, info]) => ({ id, info }));
+
+      gMarkers.selectAll('circle')
+        .data(tinyEntries, (d) => d.id)
+        .join('circle')
+        .attr('class', 'tiny-marker')
+        .attr('cx', (d) => projection(d.info.markerCoords)[0])
+        .attr('cy', (d) => projection(d.info.markerCoords)[1])
+        .attr('r', 4.4)
+        .on('mouseenter', (event, d) => showTooltip(event, d.id))
+        .on('mousemove', moveTooltip)
+        .on('mouseleave', hideTooltip)
+        .on('click', (event, d) => {
+          event.stopPropagation();
+          hideTooltip();
+          selectCountry(d.id, false);
+        });
+
+      // Country labels (one per country entry)
+      const labelEntries = Object.entries(COUNTRIES)
+        .map(([id, info]) => ({ id, info }))
+        .filter((d) => state.featuresById.has(d.id) || (d.info.tiny && d.info.markerCoords));
+
+      gLabels.selectAll('text')
+        .data(labelEntries, (d) => d.id)
+        .join('text')
+        .attr('class', 'country-label')
+        .style('opacity', 0);
+
+      updateMapStyles();
+      updateLabels();
+    }
+
+    /**
+     * Fetch world TopoJSON with CDN fallbacks
+     */
+    async function loadWorldAtlas() {
+      let lastError;
+      for (const url of WORLD_ATLAS_URLS) {
+        try {
+          const res = await fetch(url);
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return await res.json();
+        } catch (err) {
+          lastError = err;
+        }
+      }
+      throw lastError || new Error('Failed to load map topology');
+    }
+
+    /**
+     * Setup zoom/pan and UI events
+     */
+    function setupEvents() {
+      zoomBehavior = d3.zoom()
+        .scaleExtent([0.8, 16])
+        .on('zoom', (event) => {
+          currentTransform = event.transform;
+          state.currentZoom = currentTransform.k;
+          gRoot.attr('transform', currentTransform);
+          updateLabels();
+        });
+
+      svg.call(zoomBehavior);
+
+      document.getElementById('zoom-in').addEventListener('click', () => {
+        svg.transition().duration(260).call(zoomBehavior.scaleBy, 1.45);
+      });
+
+      document.getElementById('zoom-out').addEventListener('click', () => {
+        svg.transition().duration(260).call(zoomBehavior.scaleBy, 1 / 1.45);
+      });
+
+      document.getElementById('zoom-reset').addEventListener('click', () => {
+        zoomToScope(state.scope, true);
+      });
+
+      // Continent scope toggles
+      document.querySelectorAll('.scope-btn').forEach((btn) => {
+        btn.addEventListener('click', () => zoomToScope(btn.dataset.scope, true));
+      });
+
+      // Language / label toggles
+      document.querySelectorAll('.lang-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.labelMode = btn.dataset.lang;
+          document.querySelectorAll('.lang-btn').forEach((b) => {
+            const active = b.dataset.lang === state.labelMode;
+            b.classList.toggle('bg-white', active);
+            b.classList.toggle('text-slate-900', active);
+            b.classList.toggle('shadow-sm', active);
+            b.classList.toggle('text-slate-600', !active);
+          });
+          updateLabels();
+        });
+      });
+
+      // Multi-select checkbox
+      multiSelectToggle.addEventListener('change', (e) => {
+        state.multiSelect = e.target.checked;
+        if (!state.multiSelect && state.selectedCountries.size > 1) {
+          const keepId = state.activeId || Array.from(state.selectedCountries.keys()).pop();
+          const keepColor = state.selectedCountries.get(keepId);
+          state.selectedCountries.clear();
+          state.selectedCountries.set(keepId, keepColor);
+          state.activeId = keepId;
+          updateMapStyles();
+          updateInfoCard();
+          updateLabels();
+          renderDropdown(countrySearch.value);
+        }
+      });
+
+      // Clear buttons
+      btnClear.addEventListener('click', clearAllSelections);
+      btnClearMobile.addEventListener('click', clearAllSelections);
+
+      // Info card buttons
+      infoClose.addEventListener('click', () => infoCard.classList.add('hidden'));
+      infoZoomBtn.addEventListener('click', () => {
+        if (state.activeId) zoomToCountry(state.activeId);
+      });
+      infoDeselectBtn.addEventListener('click', () => {
+        if (!state.activeId) return;
+        state.selectedCountries.delete(state.activeId);
+        const remaining = Array.from(state.selectedCountries.keys());
+        state.activeId = remaining.length > 0 ? remaining[remaining.length - 1] : null;
+        countrySearch.value = '';
+        updateMapStyles();
+        updateInfoCard();
+        updateLabels();
+        renderDropdown('');
+      });
+
+      // Search combobox
+      countrySearch.addEventListener('focus', () => {
+        renderDropdown(countrySearch.value);
+        dropdownList.classList.remove('hidden');
+      });
+
+      countrySearch.addEventListener('input', (e) => {
+        renderDropdown(e.target.value);
+        dropdownList.classList.remove('hidden');
+      });
+
+      countrySearch.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          dropdownList.classList.add('hidden');
+          countrySearch.blur();
+        } else if (e.key === 'Enter') {
+          const matches = getFilteredCountries(countrySearch.value);
+          if (matches.length > 0) {
+            selectCountry(matches[0].id, true);
+            dropdownList.classList.add('hidden');
+            countrySearch.blur();
+          }
+        }
+      });
+
+      dropdownToggle.addEventListener('click', () => {
+        const isHidden = dropdownList.classList.contains('hidden');
+        if (isHidden) {
+          renderDropdown('');
+          dropdownList.classList.remove('hidden');
+          countrySearch.focus();
+        } else {
+          dropdownList.classList.add('hidden');
+        }
+      });
+
+      document.addEventListener('click', (e) => {
+        if (!document.getElementById('country-combobox').contains(e.target)) {
+          dropdownList.classList.add('hidden');
+        }
+      });
+
+      // Debounced window resize handler
+      let resizeTimer;
+      window.addEventListener('resize', () => {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(() => {
+          if (allFeatures.length === 0) return;
+          fitBaseProjection();
+          renderMapLayers();
+          zoomToScope(state.scope, false);
+        }, 180);
+      });
+    }
+
+    /**
+     * Initialize Application
+     */
+    async function initApp() {
+      initColorPicker();
+      setupEvents();
+
+      try {
+        const worldData = await loadWorldAtlas();
+        allFeatures = topojson.feature(worldData, worldData.objects.countries).features;
+
+        fitBaseProjection();
+        renderMapLayers();
+        renderDropdown('');
+        loadingOverlay.classList.add('hidden');
+      } catch (err) {
+        console.error(err);
+        loadingOverlay.classList.add('hidden');
+        errorMessage.textContent = `মানচিত্রের ডেটা লোড করতে সমস্যা হয়েছে (${err.message})। ইন্টারনেট সংযোগ পরীক্ষা করুন।`;
+        errorOverlay.classList.remove('hidden');
+      }
+    }
+
+    initApp();
+  </script>
+</body>
+</html>
